@@ -85,8 +85,20 @@ func (u *releaseUnifi) serve(t *testing.T) string {
 	return srv.URL
 }
 
-func releaseHandler(t *testing.T, policy v1beta2.ReleasePolicy, host string) *UnifiClaimHandler {
+// releaseExtra changes what the release fixture holds.
+type releaseExtra struct {
+	withoutInstance bool
+	// otherHolder is another claim's IPAddress holding the same address.
+	otherHolder bool
+}
+
+func releaseHandler(t *testing.T, policy v1beta2.ReleasePolicy, host string, extra ...releaseExtra) *UnifiClaimHandler {
 	t.Helper()
+
+	var x releaseExtra
+	if len(extra) > 0 {
+		x = extra[0]
+	}
 
 	s := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{v1beta2.AddToScheme, ipamv1beta2.AddToScheme, corev1.AddToScheme} {
@@ -113,15 +125,25 @@ func releaseHandler(t *testing.T, policy v1beta2.ReleasePolicy, host string) *Un
 				ReleasePolicy: policy,
 			},
 		},
-		&v1beta2.Instance{
-			ObjectMeta: metav1.ObjectMeta{Name: "unifi", Namespace: "ns"},
-			Spec:       v1beta2.InstanceSpec{Host: host, CredentialsRef: corev1.LocalObjectReference{Name: "unifi-creds"}},
-		},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "unifi-creds", Namespace: "ns"}, Data: map[string][]byte{"apiKey": []byte("k")}},
 		&ipamv1beta2.IPAddress{
 			ObjectMeta: metav1.ObjectMeta{Name: "hw-1-pool", Namespace: "ns"},
-			Spec:       ipamv1beta2.IPAddressSpec{Address: "10.0.0.5"},
+			Spec:       ipamv1beta2.IPAddressSpec{Address: "10.0.0.5", PoolRef: ipamv1beta2.IPPoolReference{Name: "pool", Kind: "IPPool", APIGroup: v1beta2.GroupVersion.Group}},
 		},
+	}
+
+	if !x.withoutInstance {
+		objects = append(objects, &v1beta2.Instance{
+			ObjectMeta: metav1.ObjectMeta{Name: "unifi", Namespace: "ns"},
+			Spec:       v1beta2.InstanceSpec{Host: host, CredentialsRef: corev1.LocalObjectReference{Name: "unifi-creds"}},
+		})
+	}
+
+	if x.otherHolder {
+		objects = append(objects, &ipamv1beta2.IPAddress{
+			ObjectMeta: metav1.ObjectMeta{Name: "hw-1-pool-new", Namespace: "ns"},
+			Spec:       ipamv1beta2.IPAddressSpec{Address: "10.0.0.5", PoolRef: ipamv1beta2.IPPoolReference{Name: "pool", Kind: "IPPool", APIGroup: v1beta2.GroupVersion.Group}},
+		})
 	}
 
 	return &UnifiClaimHandler{Client: fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(objects...).Build(), claim: claim}
@@ -158,5 +180,30 @@ func TestReleaseAddressClearsTheReservation(t *testing.T) {
 	}
 	if got := u.updates[0]; got.UseFixedIP || got.LocalDNSRecordEnabled || got.Name != "hw-1" {
 		t.Errorf("update = %+v, want the reservation off and the record kept", got)
+	}
+}
+
+func TestReleaseAddressWithoutTheInstanceDoesNotBlock(t *testing.T) {
+	u := reservedUnifi()
+	h := releaseHandler(t, v1beta2.ReleasePolicyClearReservation, u.serve(t), releaseExtra{withoutInstance: true})
+
+	// Torn down with its namespace: the claim must still go.
+	if _, err := h.ReleaseAddress(context.Background()); err != nil {
+		t.Fatalf("ReleaseAddress() error = %v, want the release to complete", err)
+	}
+	if len(u.updates) != 0 {
+		t.Errorf("got %d updates, want none", len(u.updates))
+	}
+}
+
+func TestReleaseAddressKeepsAReservationAnotherClaimUses(t *testing.T) {
+	u := reservedUnifi()
+	h := releaseHandler(t, v1beta2.ReleasePolicyClearReservation, u.serve(t), releaseExtra{otherHolder: true})
+
+	if _, err := h.ReleaseAddress(context.Background()); err != nil {
+		t.Fatalf("ReleaseAddress() error = %v", err)
+	}
+	if len(u.updates) != 0 {
+		t.Errorf("a reservation a newer claim reuses must stay, got %d updates", len(u.updates))
 	}
 }

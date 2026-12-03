@@ -28,7 +28,6 @@ const (
 	IPPoolKind = "IPPool"
 )
 
-// IPPoolSpec defines the desired state of IPPool.
 // ReleasePolicy is what happens in UniFi when a claim's address is released.
 type ReleasePolicy string
 
@@ -40,6 +39,7 @@ const (
 	ReleasePolicyClearReservation ReleasePolicy = "ClearReservation"
 )
 
+// IPPoolSpec defines the desired state of IPPool.
 type IPPoolSpec struct {
 	// InstanceRef is a reference to the Instance to use
 	// +kubebuilder:validation:Required

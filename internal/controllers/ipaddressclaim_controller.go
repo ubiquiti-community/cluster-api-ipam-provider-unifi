@@ -193,6 +193,20 @@ func (h *UnifiClaimHandler) isAddressAllocated(address *ipamv1beta2.IPAddress, a
 }
 
 func (h *UnifiClaimHandler) setupAllocation(ctx context.Context) (*unifi.APIClient, error) {
+	unifiClient, err := h.newUnifiClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(h.pool.Spec.Subnets) == 0 {
+		return nil, fmt.Errorf("pool has no subnets configured")
+	}
+
+	return unifiClient, nil
+}
+
+// newUnifiClient returns a client for the UniFi controller of the pool's Instance.
+func (h *UnifiClaimHandler) newUnifiClient(ctx context.Context) (*unifi.APIClient, error) {
 	instance, err := h.getInstance(ctx)
 	if err != nil {
 		return nil, err
@@ -220,10 +234,6 @@ func (h *UnifiClaimHandler) setupAllocation(ctx context.Context) (*unifi.APIClie
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Unifi client: %w", err)
-	}
-
-	if len(h.pool.Spec.Subnets) == 0 {
-		return nil, fmt.Errorf("pool has no subnets configured")
 	}
 
 	return unifiClient, nil
@@ -317,6 +327,17 @@ func (h *UnifiClaimHandler) allocateIP(ctx context.Context, address *ipamv1beta2
 // pool's releasePolicy: Retain (the default) leaves the reservation, ClearReservation turns it
 // and its DNS record off. Releasing a claim whose pool or address is gone does nothing.
 func (h *UnifiClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result, error) {
+	address, err := h.addressToClear(ctx)
+	if err != nil || address == nil {
+		return nil, err
+	}
+
+	return nil, h.clearReservation(ctx, address)
+}
+
+// addressToClear returns the claim's address when its pool clears reservations on release and
+// no other claim holds the address, or nil.
+func (h *UnifiClaimHandler) addressToClear(ctx context.Context) (*ipamv1beta2.IPAddress, error) {
 	if h.pool == nil {
 		if _, _, err := h.FetchPool(ctx); err != nil {
 			return nil, err
@@ -335,21 +356,59 @@ func (h *UnifiClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result, e
 		return nil, fmt.Errorf("failed to fetch the released address: %w", err)
 	}
 
-	macAddress, err := unifi.MACForClaim(h.claim)
-	if err != nil {
+	// A newer claim may already have taken the same address for the same device, as when a
+	// machine's Hardware gets a new Machine before the old claim's release ran.
+	if held, err := h.addressHeldElsewhere(ctx, address); err != nil || held {
 		return nil, err
 	}
 
-	unifiClient, err := h.setupAllocation(ctx)
+	return address, nil
+}
+
+// clearReservation turns off the UniFi reservation of address. A missing Instance or Secret, as
+// when the namespace is torn down, leaves nothing to clear and does not hold the claim up.
+func (h *UnifiClaimHandler) clearReservation(ctx context.Context, address *ipamv1beta2.IPAddress) error {
+	logger := ctrl.LoggerFrom(ctx)
+
+	macAddress, err := unifi.MACForClaim(h.claim)
 	if err != nil {
-		return nil, err
+		return err
+	}
+
+	unifiClient, err := h.newUnifiClient(ctx)
+	if apierrors.IsNotFound(err) {
+		logger.Info("not clearing the UniFi reservation: the Instance or its credentials are gone",
+			"claim", h.claim.Name, "address", address.Spec.Address, "error", err.Error())
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 
 	if err := unifiClient.ClearReservation(ctx, macAddress, address.Spec.Address); err != nil {
-		return nil, err
+		return err
 	}
 
-	ctrl.LoggerFrom(ctx).Info("cleared the UniFi reservation", "claim", h.claim.Name, "address", address.Spec.Address, "mac", macAddress)
+	logger.Info("cleared the UniFi reservation", "claim", h.claim.Name, "address", address.Spec.Address, "mac", macAddress)
 
-	return nil, nil
+	return nil
+}
+
+// addressHeldElsewhere reports whether another IPAddress of the same pool, not being deleted,
+// holds the address being released.
+func (h *UnifiClaimHandler) addressHeldElsewhere(ctx context.Context, released *ipamv1beta2.IPAddress) (bool, error) {
+	addresses := &ipamv1beta2.IPAddressList{}
+	if err := h.List(ctx, addresses, client.InNamespace(h.claim.Namespace)); err != nil {
+		return false, fmt.Errorf("failed to list addresses: %w", err)
+	}
+
+	for i := range addresses.Items {
+		other := &addresses.Items[i]
+		if other.Name != released.Name && other.DeletionTimestamp.IsZero() &&
+			other.Spec.PoolRef.Name == released.Spec.PoolRef.Name && other.Spec.Address == released.Spec.Address {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
