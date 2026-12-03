@@ -1202,3 +1202,54 @@ func TestAPIClient_RepairReservationNetworks_NothingToRepair(t *testing.T) {
 func reservationEqual(got, want unifi.Client) bool {
 	return got.MAC == want.MAC && got.FixedIP == want.FixedIP && got.UseFixedIP == want.UseFixedIP && got.NetworkID == want.NetworkID
 }
+
+const clearMAC = "aa:bb:cc:dd:ee:01"
+
+func reservedClient() unifi.Client {
+	return unifi.Client{
+		ID: "c1", MAC: clearMAC, Name: "talos-1", Note: "kept",
+		UseFixedIP: true, FixedIP: "10.0.0.5",
+		LocalDNSRecordEnabled: true, LocalDNSRecord: "talos-1.lan",
+	}
+}
+
+func TestAPIClient_ClearReservation_ClearsAndKeepsTheRecord(t *testing.T) {
+	f := &fakeController{clients: []unifi.Client{reservedClient()}}
+	c := f.start(t)
+
+	if err := c.ClearReservation(context.Background(), clearMAC, "10.0.0.5"); err != nil {
+		t.Fatalf("ClearReservation() error = %v", err)
+	}
+	if len(f.updated) != 1 {
+		t.Fatalf("got %d updates, want 1", len(f.updated))
+	}
+	got := f.updated[0]
+	if got.UseFixedIP || got.LocalDNSRecordEnabled {
+		t.Errorf("reservation still on: use_fixedip=%v local_dns_record_enabled=%v", got.UseFixedIP, got.LocalDNSRecordEnabled)
+	}
+	if got.ID != "c1" || got.Name != "talos-1" || got.Note != "kept" {
+		t.Errorf("the client record must be kept as it was: %+v", got)
+	}
+	if len(f.created) != 0 {
+		t.Errorf("nothing is created on release, got %d", len(f.created))
+	}
+}
+
+func TestAPIClient_ClearReservation_LeavesOtherReservations(t *testing.T) {
+	for name, args := range map[string][2]string{
+		"another fixed IP": {clearMAC, "10.0.0.9"},
+		"unknown client":   {"aa:bb:cc:dd:ee:99", "10.0.0.5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeController{clients: []unifi.Client{reservedClient()}}
+			c := f.start(t)
+
+			if err := c.ClearReservation(context.Background(), args[0], args[1]); err != nil {
+				t.Fatalf("ClearReservation() error = %v", err)
+			}
+			if len(f.updated) != 0 {
+				t.Errorf("got %d updates, want none", len(f.updated))
+			}
+		})
+	}
+}

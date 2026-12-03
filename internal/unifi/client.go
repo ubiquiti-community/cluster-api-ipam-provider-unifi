@@ -799,6 +799,34 @@ func (c *APIClient) ReleaseIP(ctx context.Context, networkID, ipAddress, macAddr
 	return nil
 }
 
+// ClearReservation turns off the fixed-IP reservation and local DNS record of the UniFi client
+// with macAddress, when its fixed IP is ipAddress. The client record itself is kept: it may be a
+// device UniFi knew before, with its own name and history. A client that is not known, has no
+// reservation, or has another fixed IP is left alone.
+func (c *APIClient) ClearReservation(ctx context.Context, macAddress, ipAddress string) error {
+	existing, err := c.api.GetClientByMAC(ctx, c.site, macAddress)
+	if err != nil {
+		notFoundError := &unifi.NotFoundError{}
+		if errors.As(err, &notFoundError) {
+			return nil
+		}
+		return fmt.Errorf("failed to look up client %s: %w", macAddress, err)
+	}
+
+	if !existing.UseFixedIP || existing.FixedIP != ipAddress {
+		return nil
+	}
+
+	existing.UseFixedIP = false
+	existing.LocalDNSRecordEnabled = false
+	existing.LocalDNSRecord = ""
+
+	if _, err := c.api.UpdateClient(ctx, c.site, existing); err != nil {
+		return fmt.Errorf("failed to clear the reservation of client %s: %w", macAddress, err)
+	}
+	return nil
+}
+
 // StaticAssignment represents a static DHCP assignment in Unifi.
 type StaticAssignment struct {
 	IP       string

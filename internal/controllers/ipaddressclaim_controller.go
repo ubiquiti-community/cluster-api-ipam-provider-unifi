@@ -313,9 +313,43 @@ func (h *UnifiClaimHandler) allocateIP(ctx context.Context, address *ipamv1beta2
 	return nil, nil
 }
 
-// ReleaseAddress releases the IP address allocation.
+// ReleaseAddress releases the IP address allocation. What happens in UniFi depends on the
+// pool's releasePolicy: Retain (the default) leaves the reservation, ClearReservation turns it
+// and its DNS record off. Releasing a claim whose pool or address is gone does nothing.
 func (h *UnifiClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result, error) {
-	// The Unifi client's ReleaseIP method is a no-op for now
-	// The IPAddress resource deletion already handles deallocation tracking.
+	if h.pool == nil {
+		if _, _, err := h.FetchPool(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	if h.pool == nil || h.pool.Spec.ReleasePolicy != v1beta2.ReleasePolicyClearReservation {
+		return nil, nil
+	}
+
+	address := &ipamv1beta2.IPAddress{}
+	if err := h.Get(ctx, types.NamespacedName{Namespace: h.claim.Namespace, Name: h.claim.Name}, address); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to fetch the released address: %w", err)
+	}
+
+	macAddress, err := unifi.MACForClaim(h.claim)
+	if err != nil {
+		return nil, err
+	}
+
+	unifiClient, err := h.setupAllocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := unifiClient.ClearReservation(ctx, macAddress, address.Spec.Address); err != nil {
+		return nil, err
+	}
+
+	ctrl.LoggerFrom(ctx).Info("cleared the UniFi reservation", "claim", h.claim.Name, "address", address.Spec.Address, "mac", macAddress)
+
 	return nil, nil
 }

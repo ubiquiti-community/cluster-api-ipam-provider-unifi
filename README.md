@@ -171,7 +171,22 @@ spec:
       # Optional: Exclude specific IPs
       excludeRanges:
         - "192.168.1.1-192.168.1.10"
+  # Optional: what happens in UniFi when a claim's address is released (default Retain)
+  releasePolicy: ClearReservation
 ```
+
+#### Releasing addresses
+
+Each allocation is a fixed-IP reservation, with a local DNS record when the claim names a host,
+on the UniFi client record of the claim's MAC address. `releasePolicy` decides what releasing the
+claim does to it:
+
+- `Retain` (the default) leaves the reservation and DNS record in place, so the address stays
+  reserved for that device. This was the only behaviour before the field existed.
+- `ClearReservation` turns the reservation and DNS record off when the client's fixed IP is the
+  released address. The client record itself, with its name and history, is never deleted: it may
+  be a device UniFi knew before Cluster API did. A `preAllocations` entry still pins the address
+  for the next claim of the same name, which reserves it again.
 
 ### 3. Request an IP Address
 

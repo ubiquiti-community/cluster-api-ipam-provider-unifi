@@ -29,6 +29,17 @@ const (
 )
 
 // IPPoolSpec defines the desired state of IPPool.
+// ReleasePolicy is what happens in UniFi when a claim's address is released.
+type ReleasePolicy string
+
+const (
+	// ReleasePolicyRetain leaves the UniFi reservation and DNS record in place.
+	ReleasePolicyRetain ReleasePolicy = "Retain"
+	// ReleasePolicyClearReservation turns the UniFi reservation and DNS record off, keeping the
+	// client record.
+	ReleasePolicyClearReservation ReleasePolicy = "ClearReservation"
+)
+
 type IPPoolSpec struct {
 	// InstanceRef is a reference to the Instance to use
 	// +kubebuilder:validation:Required
@@ -69,6 +80,17 @@ type IPPoolSpec struct {
 	// Can be overridden per subnet
 	// +optional
 	DNSServers []string `json:"dnsServers,omitempty"`
+
+	// ReleasePolicy is what happens in UniFi when a claim's address is released. Retain, the
+	// default, leaves the client's fixed-IP reservation and local DNS record as they are, so the
+	// address stays reserved for the device. ClearReservation turns both off when the client's
+	// fixed IP is the released address; the client record itself, with its name and history, is
+	// never deleted. A preAllocations entry still pins the address for the next claim of the same
+	// name, which reserves it again.
+	// +optional
+	// +kubebuilder:validation:Enum=Retain;ClearReservation
+	// +kubebuilder:default=Retain
+	ReleasePolicy ReleasePolicy `json:"releasePolicy,omitempty"`
 }
 
 // SubnetSpec defines a subnet configuration.
