@@ -33,7 +33,8 @@ type InstanceSpec struct {
 	// +kubebuilder:validation:Pattern=`^https?://`
 	Host string `json:"host"`
 
-	// CredentialsRef references a Secret containing username and password
+	// CredentialsRef references a Secret in the Instance's namespace holding the UniFi API key
+	// under the key "apiKey".
 	// +kubebuilder:validation:Required
 	CredentialsRef corev1.LocalObjectReference `json:"credentialsRef"`
 

@@ -19,7 +19,7 @@ This provider integrates Unifi network controllers with Cluster API to enable dy
 - Kubernetes cluster (v1.28+)
 - Cluster API installed (v1.6+)
 - Unifi Network Controller with API access
-- Administrative credentials for Unifi API
+- A UniFi API key for an account allowed to manage the networks and clients the pools use
 
 ## Installation
 
@@ -130,7 +130,7 @@ metadata:
   namespace: default
 spec:
   host: "https://unifi.example.com:8443"
-  # Reference to a secret containing credentials
+  # Reference to a Secret with the UniFi API key under "apiKey"
   credentialsRef:
     name: unifi-credentials
   # Optional: Skip TLS verification
@@ -139,12 +139,12 @@ spec:
   site: default
 ```
 
-Create the credentials secret:
+Create the credentials secret. The provider reads only the `apiKey` key; the Instance webhook rejects a Secret
+without it:
 
 ```bash
 kubectl create secret generic unifi-credentials \
-  --from-literal=username=admin \
-  --from-literal=password=your-password
+  --from-literal=apiKey=your-api-key
 ```
 
 ### 2. Create an IP Pool
@@ -311,7 +311,7 @@ See the [config/samples](config/samples) directory for complete examples.
 
 **Issue**: Controller cannot connect to Unifi
 - Verify the host URL is correct and accessible
-- Check credentials in the secret
+- Check that the secret has an `apiKey` key and that the key is still valid
 - Ensure firewall allows access to Unifi API port (default 8443)
 
 **Issue**: IP addresses not allocated
